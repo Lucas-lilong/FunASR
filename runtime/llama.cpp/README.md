@@ -83,6 +83,13 @@ JSON line on stdin.
   and each encoder pass allocates its own graph workspace).
 - Missing fields / malformed lines get `{"error":"bad json"}` and do not stop
   the process. The `-a`, `--srt` and `--chunk` flags are irrelevant in this mode.
+- `-t/--threads N` sets the CPU thread count for both the encoder graph and
+  each worker's LLM context (`n_threads`/`n_threads_batch`). Omit it to keep
+  the legacy defaults (encoder 8 threads, LLM library default). On multi-NUMA
+  hosts size N to the cores in one NUMA node and pin the process with
+  `numactl --cpunodebind=N --membind=N`; cap total threads across workers by
+  the machine's core count. For example on a 4-NUMA-node ARM server:
+  `numactl --cpunodebind=0 --membind=0 ./llama-funasr-cli --server -t 16 ...`.
 
 ## SRT subtitle output
 

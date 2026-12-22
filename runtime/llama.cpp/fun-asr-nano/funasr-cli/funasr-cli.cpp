@@ -143,7 +143,8 @@ static void add_posenc(std::vector<float>&x,int T,int depth){
         x[(size_t)t*depth+i]+=(float)sin(st);x[(size_t)t*depth+depth/2+i]+=(float)cos(st);}}
 }
 // fbank [T x F] -> adaptor out [T x adp_llm] row-major
-static std::vector<float> run_encoder(enc_model&m,std::vector<float> fbank,int T,int F,int&Dout){
+// n_threads <= 0 keeps the historical default of 8 encoder threads.
+static std::vector<float> run_encoder(enc_model&m,std::vector<float> fbank,int T,int F,int&Dout,int n_threads=8){
     float sc=sqrtf((float)m.c.d_model); for(auto&v:fbank)v*=sc; add_posenc(fbank,T,F);
     ggml_backend_t be=ggml_backend_cpu_init();
     ggml_init_params cp={(size_t)1024*1024*1024,nullptr,true}; ggml_context*c=ggml_init(cp);
@@ -160,7 +161,7 @@ static std::vector<float> run_encoder(enc_model&m,std::vector<float> fbank,int T
     ggml_cgraph*gf=ggml_new_graph_custom(c,32768,false); ggml_build_forward_expand(gf,x);
     ggml_gallocr_t ga=ggml_gallocr_new(ggml_backend_cpu_buffer_type()); ggml_gallocr_alloc_graph(ga,gf);
     ggml_backend_tensor_set(inp,fbank.data(),0,ggml_nbytes(inp));
-    ggml_backend_cpu_set_n_threads(be,8); ggml_backend_graph_compute(be,gf);
+    ggml_backend_cpu_set_n_threads(be,n_threads>0?n_threads:8); ggml_backend_graph_compute(be,gf);
     Dout=(int)x->ne[0]; std::vector<float> out((size_t)Dout*T); ggml_backend_tensor_get(x,out.data(),0,ggml_nbytes(x));
     ggml_gallocr_free(ga); ggml_free(c); ggml_backend_free(be); return out;
 }
@@ -237,9 +238,11 @@ static void free_asr_model(asr_model& m){
     m.model=nullptr; m.vocab=nullptr; m.em.ctx_w=nullptr;
 }
 
-static llama_context* new_llama_ctx(asr_model& m){
+// n_threads <= 0 keeps llama.cpp's default thread count.
+static llama_context* new_llama_ctx(asr_model& m,int n_threads=0){
     llama_context_params cp=llama_context_default_params();
     cp.n_ctx=2048; cp.n_batch=2048; cp.n_ubatch=2048;
+    if(n_threads>0){ cp.n_threads=n_threads; cp.n_threads_batch=n_threads; }
     return llama_init_from_model(m.model,cp);
 }
 
@@ -259,6 +262,7 @@ struct asr_opts {
     int vad_maxseg=30000;
     bool log_vad=true;          // CLI parity: log segment count; server keeps stderr quiet
     std::string vad_path;
+    int threads=0;              // <=0: legacy defaults (encoder 8, LLM library default)
 };
 
 struct seg_result { int start_ms=0; int end_ms=0; std::string text; };
@@ -299,7 +303,7 @@ static bool transcribe_segments(asr_model& m,llama_context* ctx,const asr_opts& 
         int end_ms=(int)((int64_t)(off+len)*1000/16000);
         std::vector<float> seg(wav.begin()+off,wav.begin()+off+len);
         int T=0; auto fbank=compute_fbank(seg,T);
-        int D=0; auto adp=run_encoder(m.em,fbank,T,560,D);
+        int D=0; auto adp=run_encoder(m.em,fbank,T,560,D,o.threads);
         int ol=1+(T-3+2)/2; ol=1+(ol-3+2)/2; int n_aud=(ol-1)/2+1;
 
         llama_memory_clear(llama_get_memory(ctx),true);  // fresh context per window
@@ -503,7 +507,7 @@ static int run_server(asr_model& m,const asr_opts& o,int n_workers){
     if(n_workers>16) n_workers=16;
     std::vector<llama_context*> ctxs;
     for(int i=0;i<n_workers;i++){
-        llama_context* ctx=new_llama_ctx(m);
+        llama_context* ctx=new_llama_ctx(m,o.threads);
         if(!ctx){
             fprintf(stderr,"[server] failed to create llama context (%d/%d)\n",i+1,n_workers);
             for(auto c:ctxs) llama_free(c);
@@ -512,7 +516,8 @@ static int run_server(asr_model& m,const asr_opts& o,int n_workers){
         ctxs.push_back(ctx);
     }
 
-    fprintf(stderr,"[server] ready, workers=%d\n",n_workers);
+    fprintf(stderr,"[server] ready, workers=%d%s\n",n_workers,
+            o.threads>0?"":" (threads=auto)");
     printf("{\"ready\": true}\n");
     fflush(stdout);
 
@@ -597,17 +602,20 @@ static int run_server(asr_model& m,const asr_opts& o,int n_workers){
 static void print_usage(const char*argv0){
     fprintf(stderr,
         "usage: %s --enc enc.gguf -m llm.gguf -a audio.wav"
-        " [-n npred] [--chunk sec]"
+        " [-n npred] [--chunk sec] [-t threads]"
         " [--vad fsmn-vad.gguf [--vad-maxseg ms]]"
         " [--srt] [--rep R]\n"
-        "       %s --server [--server-workers N] --enc enc.gguf -m llm.gguf\n"
+        "       %s --server [--server-workers N] [-t threads] --enc enc.gguf -m llm.gguf\n"
         "  (--server: resident process, one JSON request per stdin line;"
-        " model loads once)\n", argv0, argv0);
+        " model loads once)\n"
+        "  (-t/--threads N: encoder and LLM threads per worker;"
+        " default keeps encoder=8 and LLM=auto)\n", argv0, argv0);
 }
 
 int main(int argc,char**argv){
     std::string enc_path,llm_path,wav_path,vad_path;
     int npred=512; double chunk_sec=0; float rep=1.0f; int vad_maxseg=30000;
+    int threads=0;
     bool srt_mode=false; bool server_mode=false; int server_workers=1;
     for(int i=1;i<argc;i++){
         if(!strcmp(argv[i],"--enc")&&i+1<argc)enc_path=argv[++i];
@@ -619,6 +627,7 @@ int main(int argc,char**argv){
         else if(!strcmp(argv[i],"--vad-maxseg")&&i+1<argc)vad_maxseg=atoi(argv[++i]);
         else if(!strcmp(argv[i],"--srt"))srt_mode=true;
         else if(!strcmp(argv[i],"--rep")&&i+1<argc)rep=atof(argv[++i]);
+        else if((!strcmp(argv[i],"-t")||!strcmp(argv[i],"--threads"))&&i+1<argc){threads=atoi(argv[++i]); if(threads<0) threads=0;}
         else if(!strcmp(argv[i],"--server"))server_mode=true;
         else if(!strcmp(argv[i],"--server-workers")&&i+1<argc)server_workers=atoi(argv[++i]);
         else { print_usage(argv[0]); return 1; }
@@ -634,6 +643,7 @@ int main(int argc,char**argv){
 
     asr_opts o; o.npred=npred; o.chunk_sec=chunk_sec; o.rep=rep;
     o.vad_maxseg=vad_maxseg; o.vad_path=vad_path; o.log_vad=!server_mode;
+    o.threads=threads;
 
     if(server_mode){
         int rc=run_server(m,o,server_workers);
@@ -642,7 +652,7 @@ int main(int argc,char**argv){
     }
 
     int64_t t0=ggml_time_us();
-    llama_context* ctx=new_llama_ctx(m);
+    llama_context* ctx=new_llama_ctx(m,o.threads);
     if(!ctx){fprintf(stderr,"failed to create llama context\n");free_asr_model(m);return 1;}
 
     std::vector<seg_result> segs;
