@@ -59,6 +59,11 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release      # fetches pinned llama.cpp; stati
 cmake --build build -j                          # -> build/bin/llama-funasr-* (all tools)
 ```
 
+Prebuilt release assets are tiered by CPU features: `linux-x64` (baseline SSE),
+`linux-x64-avx2` (needs only AVX2+FMA), `linux-arm64` (ARMv8.0 baseline, e.g.
+Cortex-A72), and `linux-arm64-v82` (ARMv8.2+ with dotprod/fp16/fp16fml, e.g.
+Cortex-A55/A75/A76 and newer HiSilicon cores). Pick the tier your CPU supports.
+
 ## Resident server mode (`--server`)
 
 `llama-funasr-cli` can run as a long-lived process instead of re-loading the

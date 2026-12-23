@@ -20,6 +20,7 @@ RUNTIME_SECTION_START = "<!-- funasr-runtime-downloads:start -->"
 RUNTIME_SECTION_END = "<!-- funasr-runtime-downloads:end -->"
 EXPECTED_RUNTIME_ASSET_NAMES = {
     "funasr-llamacpp-linux-arm64.tar.gz",
+    "funasr-llamacpp-linux-arm64-v82.tar.gz",
     "funasr-llamacpp-linux-x64-avx2.tar.gz",
     "funasr-llamacpp-linux-x64-vulkan.tar.gz",
     "funasr-llamacpp-linux-x64.tar.gz",
@@ -47,6 +48,8 @@ def run_gh(args: list[str]) -> None:
 
 
 def platform_label(asset_name: str) -> str:
+    if "linux-arm64-v82" in asset_name:
+        return "Linux arm64 v8.2 (dotprod+fp16)"
     if "linux-arm64" in asset_name:
         return "Linux arm64"
     if "linux-x64-vulkan" in asset_name:

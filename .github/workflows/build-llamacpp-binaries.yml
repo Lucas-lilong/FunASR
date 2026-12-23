@@ -69,6 +69,17 @@ jobs:
           - os: ubuntu-24.04-arm
             name: linux-arm64
             cmake_flags: -DGGML_NATIVE=OFF
+          # ARMv8.2+ tier (e.g. HiSilicon/Cortex-A75+, Cortex-A55/A76):
+          # enables NEON dot-product + fp16 (and fp16 FML). Older ARMv8.0 CPUs
+          # such as Cortex-A72 must stay on the baseline linux-arm64 asset.
+          - os: ubuntu-24.04-arm
+            name: linux-arm64-v82
+            cmake_flags: >-
+              -DGGML_NATIVE=OFF
+              -DGGML_LTO=ON
+              -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16+fp16fml
+              -DCMAKE_C_FLAGS=-march=armv8.2-a+dotprod+fp16+fp16fml
+              -DCMAKE_CXX_FLAGS=-march=armv8.2-a+dotprod+fp16+fp16fml
           # --- temporarily disabled: macOS and the Windows GPU jobs stay off ---
           # - os: macos-latest
           #   name: macos-arm64
@@ -233,6 +244,8 @@ jobs:
           # Keep the default x64 package conservative, and publish explicit
           # x64-avx2 assets for machines that support AVX2/FMA (F16C/BMI2 are
           # left off so VMs that mask those flags do not hit SIGILL).
+          # linux-arm64 stays at the ARMv8.0 baseline; linux-arm64-v82 opts into
+          # dotprod/fp16/fp16fml for newer ARMv8.2+ CPUs.
           # The GPU release assets are SenseVoiceSmall-specific for now; building
           # only that target keeps the bounded jobs aligned with the backend
           # currently exposed by `--backend cuda` / `--backend vulkan`.
@@ -322,4 +335,4 @@ jobs:
           gh release create "$tag" dist/* \
             --repo "${{ github.repository }}" \
             --title "FunASR llama.cpp runtime $version" \
-            --notes "Prebuilt self-contained binaries for the FunASR llama.cpp / GGUF runtime: SenseVoice, Paraformer and Fun-ASR-Nano with built-in FSMN-VAD. Download the default quantized model with \`bash download-funasr-model.sh <sensevoice|paraformer|nano>\` (the helper requires the Hugging Face CLI: \`pip install -U huggingface_hub\`), then run \`llama-funasr-cli\` / \`llama-funasr-sensevoice\` / \`llama-funasr-paraformer\`. Use the default x64 asset for maximum CPU compatibility; use the x64-avx2 asset on CPUs with AVX2/FMA for higher throughput. The Vulkan assets are \`linux-x64-vulkan\` and \`windows-x64-vulkan\`; they require a working Vulkan driver/ICD and enable SenseVoiceSmall graph execution with \`llama-funasr-sensevoice ... --backend vulkan\`. Build from source with \`-DGGML_VULKAN=ON\` to validate platform-specific GPU stacks. The Windows CUDA assets are \`windows-x64-cuda\` for CUDA architecture 86 and \`windows-x64-cuda-blackwell\` for CUDA architecture 120 (RTX 50 / Blackwell); both require a compatible NVIDIA driver and enable SenseVoiceSmall graph execution with \`llama-funasr-sensevoice ... --backend cuda\`. Build from source for other GPU architectures. A successful CI build verifies code generation and archive integrity, not execution on physical Blackwell hardware. No Python ASR runtime or local build is required. Docs: $docs"
+            --notes "Prebuilt self-contained binaries for the FunASR llama.cpp / GGUF runtime: SenseVoice, Paraformer and Fun-ASR-Nano with built-in FSMN-VAD. Download the default quantized model with \`bash download-funasr-model.sh <sensevoice|paraformer|nano>\` (the helper requires the Hugging Face CLI: \`pip install -U huggingface_hub\`), then run \`llama-funasr-cli\` / \`llama-funasr-sensevoice\` / \`llama-funasr-paraformer\`. Use the default x64 asset for maximum CPU compatibility; use the x64-avx2 asset on CPUs with AVX2/FMA for higher throughput. For Linux arm64, use \`linux-arm64\` on baseline ARMv8.0 CPUs (e.g. Cortex-A72) and \`linux-arm64-v82\` on ARMv8.2+ CPUs with dotprod/fp16/fp16fml for higher throughput. The Vulkan assets are \`linux-x64-vulkan\` and \`windows-x64-vulkan\`; they require a working Vulkan driver/ICD and enable SenseVoiceSmall graph execution with \`llama-funasr-sensevoice ... --backend vulkan\`. Build from source with \`-DGGML_VULKAN=ON\` to validate platform-specific GPU stacks. The Windows CUDA assets are \`windows-x64-cuda\` for CUDA architecture 86 and \`windows-x64-cuda-blackwell\` for CUDA architecture 120 (RTX 50 / Blackwell); both require a compatible NVIDIA driver and enable SenseVoiceSmall graph execution with \`llama-funasr-sensevoice ... --backend cuda\`. Build from source for other GPU architectures. A successful CI build verifies code generation and archive integrity, not execution on physical Blackwell hardware. No Python ASR runtime or local build is required. Docs: $docs"
